@@ -1,4 +1,6 @@
-"""基因组:拓扑 + 可塑性权重(随项注册表伸缩) + 超参。L4 可改区。"""
+"""基因组:拓扑 + 超参(定长,前) + 可塑性权重(变长,尾)。L4 可改区。
+布局(关键不变量):cont = [eta, tau, theta, plast_0 ... plast_{k-1}]。
+定长在前、变长在尾,注册表增长时旧基因组尾补 0 自然对齐,语义不破。"""
 import numpy as np
 from .terms import TERMS
 
@@ -9,7 +11,7 @@ EDGES = [
     ("enc", "out"), ("hip", "out"), ("cort", "out"),
     ("hip", "hip"), ("cort", "cort"), ("out", "out"),  # 自递归:模式完成/自联想必需
 ]
-N_HYPER = 3  # eta, tau, theta(homeo 强度并入项权重)
+N_HYPER = 3  # eta, tau, theta
 HYPER_LO = np.array([1e-4, 0.3, 0.4])
 HYPER_HI = np.array([0.05, 8.0, 3.0])
 
@@ -19,20 +21,21 @@ def n_plast():
 
 
 def n_cont():
-    return n_plast() + N_HYPER
+    return N_HYPER + len(TERMS)
 
 
 def clip_cont(c):
     from .terms import norm_alpha
-    plast = norm_alpha(c[:n_plast()])
-    hyper = np.clip(np.asarray(c, float)[n_plast():n_plast() + N_HYPER], HYPER_LO, HYPER_HI)
+    c = np.asarray(c, float)
+    hyper = np.clip(c[:N_HYPER], HYPER_LO, HYPER_HI)
+    plast = norm_alpha(c[N_HYPER:])
     return plast, hyper
 
 
 def random_cont(rng):
     return np.concatenate([
-        rng.uniform(-1.0, 1.0, n_plast()),
         rng.uniform(HYPER_LO, HYPER_HI),
+        rng.uniform(-1.0, 1.0, n_plast()),
     ])
 
 
@@ -68,9 +71,10 @@ def ghash(g):
 
 # 手调可学个体:enc→out(兴)+ out→out(抑),hebb 2.5 / l1 0.05 平衡(共发放率恰过临界),
 # 稳态不饱和。该个体在 eval_seed=34 上 last3=0.40 且泛化 gen=0.40(见 tests/test_fixed.py t3)。
+# cont 布局: [eta, tau, theta, hebb, anti, three, elig, stdp, l1, homeo]
 REFERENCE = dict(
     topo_p=np.array([0, 0, 0, 1, 0, 0, 0, 0, 1], dtype=np.int8),
     topo_t=np.array([0, 0, 0, 0, 0, 0, 0, 0, 1], dtype=np.int8),
-    cont=np.array([2.5, 0.0, 0.5, 0.0, 0.0, 0.05, 0.1,
-                   0.01, 2.0, 1.2]),
+    cont=np.array([0.01, 2.0, 1.2,
+                   2.5, 0.0, 0.5, 0.0, 0.0, 0.05, 0.1]),
 )
