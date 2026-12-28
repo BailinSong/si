@@ -63,6 +63,11 @@ def norm_alpha(v):
 
 
 # L4-APPEND
+def _l2_budget(c):
+    return -0.1 * c["w"]
+
+TERMS.append(dict(name="l2_budget", fn=_l2_budget))
+
 def _err_driven(c):
     return np.outer(c["ypre"], 1.0 - c["yq"])
 
