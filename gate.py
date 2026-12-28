@@ -66,9 +66,14 @@ def apply_edits(edits):
 
 def sandbox(cmd, timeout=900):
     def _limit():
-        resource.setrlimit(resource.RLIMIT_AS, (int(1.5e9), int(1.5e9)))
-        resource.setrlimit(resource.RLIMIT_CPU, (600, 600))
-        resource.setrlimit(resource.RLIMIT_NPROC, (256, 256))
+        import resource as _r
+        for attr, val in (("RLIMIT_CPU", (600, 600)),
+                          ("RLIMIT_AS", (int(1.5e9), int(1.5e9))),
+                          ("RLIMIT_NPROC", (256, 256))):
+            try:
+                _r.setrlimit(getattr(_r, attr), val)
+            except (ValueError, OSError):
+                pass  # macOS 个别限制不支持:保留能设的,不硬来
     r = subprocess.run([PY, "-I"] + cmd, cwd=ROOT, timeout=timeout,
                        preexec_fn=_limit, capture_output=True, text=True)
     return r.returncode, r.stdout[-2000:] + r.stderr[-2000:]
@@ -97,16 +102,21 @@ def run(patch_path, dry=False):
     if dry:
         print("GATE DRY OK:", p["desc"])
         return 0
-    apply_edits(p["edits"])
-    for script, label in (("tests/test_fixed.py", "回归"),
-                          ("tests/test_terms.py", "项库回归"),
-                          ("demo.py --quick", "快速自检")):
-        args = script.split()
-        rc, log = sandbox(args)
-        if rc != 0:
-            subprocess.run(["git", "checkout", "--", "."], cwd=ROOT)
-            print("GATE REVERT(%s 失败):\n%s" % (label, log))
-            return 3
+    try:
+        apply_edits(p["edits"])
+        for script, label in (("tests/test_fixed.py", "回归"),
+                              ("tests/test_terms.py", "项库回归"),
+                              ("demo.py --quick", "快速自检")):
+            args = script.split()
+            rc, log = sandbox(args)
+            if rc != 0:
+                subprocess.run(["git", "checkout", "--", "."], cwd=ROOT)
+                print("GATE REVERT(%s 失败):\n%s" % (label, log))
+                return 3
+    except Exception as e:
+        subprocess.run(["git", "checkout", "--", "."], cwd=ROOT)
+        print("GATE REVERT(异常: %r)" % e)
+        return 5
     commit("L4 auto-merge: " + p["desc"][:80])
     print("GATE MERGED: " + p["desc"][:80])
     return 0
