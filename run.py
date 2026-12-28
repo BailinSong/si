@@ -1,0 +1,64 @@
+"""daemon:无上限代循环 + 断点 + 看门狗(单代 2h 超时或崩溃 → HALT.md 并停)。
+ponytail: 外部拉起/自愈(如 launchd)留到需要长挂时再加;现在靠人工或 nohup。
+用法:python run.py   环境变量 SI_GENS=N 可限代数(调试用)。"""
+import json
+import os
+import signal
+import sys
+import time
+
+import numpy as np
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, ROOT)
+CKPT = os.path.join(ROOT, "ckpt", "last.npz")
+LOG = os.path.join(ROOT, "log", "gen.jsonl")
+WATCHDOG_S = 7200
+
+
+class _Halt(Exception):
+    pass
+
+
+def _alarm(sig, frame):
+    with open(os.path.join(ROOT, "HALT.md"), "w") as f:
+        f.write("看门狗:单代超 %ds,挂起 @ %s\n" % (WATCHDOG_S, time.ctime()))
+    raise _Halt()
+
+
+def main():
+    from core.mapelites import Archive, quality
+    rng = np.random.default_rng(int(time.time()) & 0x7FFFFFFF)
+    arch = Archive.load(CKPT, rng)
+    if arch is None:
+        arch = Archive(rng)
+        arch.spawn(rng)
+        print("spawned gen0: %d cells" % len(arch._meta))
+    os.makedirs(os.path.dirname(CKPT), exist_ok=True)
+    os.makedirs(os.path.dirname(LOG), exist_ok=True)
+    while True:
+        signal.signal(signal.SIGALRM, _alarm)
+        signal.alarm(WATCHDOG_S)
+        t0 = time.time()
+        try:
+            arch.step(rng)
+        except _Halt:
+            print("WATCHDOG: 单代超时,挂起(断点已存,可重启续跑)")
+            return 1
+        finally:
+            signal.alarm(0)
+        arch.save(CKPT)
+        line = dict(gen=arch.gen, t=round(time.time() - t0, 1),
+                    best_q=round(max(quality(f) for _, f, *_ in arch._meta.values()), 4),
+                    cells=len(arch._meta))
+        with open(LOG, "a") as fh:
+            fh.write(json.dumps(line) + "\n")
+        print(line)
+        cap = int(os.environ.get("SI_GENS", "0"))
+        if cap and arch.gen >= cap:
+            break
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,7 @@
+{
+  "cells": [4, 4, 4],
+  "candidates": 2,
+  "sigma0": 0.25,
+  "sigma_min": 0.05,
+  "sigma_max": 0.45
+}
