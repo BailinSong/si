@@ -1,6 +1,7 @@
-"""MAP-Elites + 格内自适应-λ(CMA-lite)。L4 可改区。
-ponytail: 采样为坐标缩放版(σ=域宽分数, eta/tau 量级差 ~5 个数量级, 标量 σ 必瘸);
-平台期升级序: 坐标缩放 CMA-lite → 全局精英 CMA-ES → 服务器算力。
+"""MAP-Elites + 格内自适应-λ(CMA-lite)+ 跨格路由。L4 可改区。
+ponytail: 采样为坐标缩放版(σ=域宽分数); 跨格路由: 落他格的候选不丢弃,
+空格入格/更优替换(多样性机制, 搜索空间不被初始锚点锁死)。
+平台期升级序: 路由+坐标缩放 → 全局精英 CMA-ES → 服务器算力。
 格数/候选数由 params.json 运行时可调(L4 效率优先旋钮)。"""
 import json
 import os
@@ -77,17 +78,27 @@ class Archive:
             for c, cs in cands[:self.cands]:
                 fc = fitness(c, es)
                 nb = bucketize(fc, self.cells)
-                if nb == b and quality(fc) > quality(m[1]):
-                    m[0] = c
-                    m[1] = fc
-                    m[2] = cs if cs is not None else np.asarray(c["cont"], float)
-                    m[3] = max(p["sigma_min"], m[3] * 0.7)
-                    m[4] = 0.0
+                if nb == b:
+                    if quality(fc) > quality(m[1]):
+                        m[0] = c
+                        m[1] = fc
+                        m[2] = cs if cs is not None else np.asarray(c["cont"], float)
+                        m[3] = max(p["sigma_min"], m[3] * 0.7)
+                        m[4] = 0.0
+                    else:
+                        m[4] += 1
+                        if m[4] >= 3:
+                            m[3] = min(p["sigma_max"], m[3] * 1.25)
+                            m[4] = 0
                 else:
-                    m[4] += 1
-                    if m[4] >= 3:
-                        m[3] = min(p["sigma_max"], m[3] * 1.25)
-                        m[4] = 0
+                    # MAP-Elites 跨格路由: 好个体落到别的格 → 空格入格/更优替换(重种 σ), 保多样性
+                    mt = self._cell(nb)
+                    if mt[0] is None or quality(fc) > quality(mt[1]):
+                        mt[0] = {k: v.copy() for k, v in c.items()}
+                        mt[1] = fc
+                        mt[2] = sanitize_cont(np.asarray(c["cont"], float))
+                        mt[3] = p["sigma0"]
+                        mt[4] = 0
         self.gen += 1
 
     def frontier(self):
