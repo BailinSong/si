@@ -106,7 +106,7 @@ def run(patch_path, dry=False):
         apply_edits(p["edits"])
         for script, label in (("tests/test_fixed.py", "回归"),
                               ("tests/test_terms.py", "项库回归"),
-                              ("demo.py --quick", "快速自检")):
+                              ("demo.py --quick --no-regress", "快速自检")):
             args = script.split()
             rc, log = sandbox(args)
             if rc != 0:

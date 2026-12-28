@@ -47,12 +47,15 @@ def mini_evolve():
     print("mini gen%d in %.0fs (8 cells)" % (arch.gen, time.time() - t0))
 
 
-def main(quick):
-    ok, log = tests_ok()
-    if not ok:
-        print("REGRESSION FAILED:\n" + log)
-        return 1
-    print("regression: FIXED OK")
+def main(quick, no_regress):
+    if no_regress:
+        print("regression: skipped (--no-regress; gate already ran it)")
+    else:
+        ok, log = tests_ok()
+        if not ok:
+            print("REGRESSION FAILED:\n" + log)
+            return 1
+        print("regression: FIXED OK")
     scoreboard()
     if not quick:
         mini_evolve()
@@ -61,4 +64,5 @@ def main(quick):
 
 
 if __name__ == "__main__":
-    sys.exit(main("--quick" in sys.argv))
+    _a = sys.argv
+    sys.exit(main("--quick" in _a, "--no-regress" in _a))
