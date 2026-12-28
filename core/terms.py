@@ -60,3 +60,6 @@ def norm_alpha(v):
     v = np.asarray(v, dtype=float)
     a[:min(len(a), len(v))] = v[:min(len(a), len(v))]
     return np.clip(a, -2.0, 2.0)
+
+
+# L4-APPEND

@@ -20,6 +20,21 @@ class _Halt(Exception):
     pass
 
 
+def l4_tick(arch):
+    """每 5 代:系统提出一个自改补丁,交固定闸门;全绿自动合入,失败自动回滚。"""
+    from core import proposer
+    patch = proposer.propose(arch)
+    if not patch:
+        return "none"
+    path = os.path.join(ROOT, "log", "l4_patch_%04d.json" % arch.gen)
+    with open(path, "w") as f:
+        json.dump(patch, f, ensure_ascii=False)
+    import gate
+    rc = gate.run(path)
+    print("L4 gen%d: %s -> %s" % (arch.gen, patch["desc"][:50], "MERGED" if rc == 0 else "rc=%s" % rc))
+    return rc
+
+
 def _alarm(sig, frame):
     with open(os.path.join(ROOT, "HALT.md"), "w") as f:
         f.write("看门狗:单代超 %ds,挂起 @ %s\n" % (WATCHDOG_S, time.ctime()))
@@ -54,6 +69,8 @@ def main():
         with open(LOG, "a") as fh:
             fh.write(json.dumps(line) + "\n")
         print(line)
+        if arch.gen % 5 == 0:
+            l4_tick(arch)
         cap = int(os.environ.get("SI_GENS", "0"))
         if cap and arch.gen >= cap:
             break

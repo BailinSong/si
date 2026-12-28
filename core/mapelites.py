@@ -121,6 +121,9 @@ class Archive:
             g = dict(topo_p=np.array(rec["topo_p"], dtype=np.int8),
                      topo_t=np.array(rec["topo_t"], dtype=np.int8),
                      cont=np.array(rec["cont"], float))
-            arch._meta[b] = [g, rec["fit"], np.array(rec["mean"], float),
+            mean = np.array(rec["mean"], float)
+            mean = (np.pad(mean, (0, n_cont() - len(mean)))
+                    if len(mean) < n_cont() else mean[:n_cont()])
+            arch._meta[b] = [g, rec["fit"], mean,
                              float(rec["sigma"]), int(rec["stall"])]
         return arch

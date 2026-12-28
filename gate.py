@@ -98,16 +98,15 @@ def run(patch_path, dry=False):
         print("GATE DRY OK:", p["desc"])
         return 0
     apply_edits(p["edits"])
-    rc, log = sandbox(["tests/test_fixed.py"])
-    if rc != 0:
-        subprocess.run(["git", "checkout", "--", "."], cwd=ROOT)
-        print("GATE REVERT(回归失败):\n" + log)
-        return 3
-    rc, log = sandbox(["demo.py", "--quick"])
-    if rc != 0:
-        subprocess.run(["git", "checkout", "--", "."], cwd=ROOT)
-        print("GATE REVERT(demo 失败):\n" + log)
-        return 4
+    for script, label in (("tests/test_fixed.py", "回归"),
+                          ("tests/test_terms.py", "项库回归"),
+                          ("demo.py --quick", "快速自检")):
+        args = script.split()
+        rc, log = sandbox(args)
+        if rc != 0:
+            subprocess.run(["git", "checkout", "--", "."], cwd=ROOT)
+            print("GATE REVERT(%s 失败):\n%s" % (label, log))
+            return 3
     commit("L4 auto-merge: " + p["desc"][:80])
     print("GATE MERGED: " + p["desc"][:80])
     return 0
