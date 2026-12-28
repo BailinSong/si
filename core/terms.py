@@ -63,3 +63,8 @@ def norm_alpha(v):
 
 
 # L4-APPEND
+def _err_driven(c):
+    return np.outer(c["ypre"], 1.0 - c["yq"])
+
+TERMS.append(dict(name="err_driven", fn=_err_driven))
+
