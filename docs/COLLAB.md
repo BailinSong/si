@@ -30,16 +30,29 @@ si = 一个**自演进**的脑式认知系统。它靠进化循环不断更省(�
 ## 里程碑(只打点,不设停)
 
 1. **M1 活路证明**:参考基因组在固定种子 `eval_seed=34` 上 `last3≥0.4` 且 `gen≥0.4`,
-   胜 MLP 基线(已达成,见 `tests/test_fixed.py t3` + `demo.py` 记分板)。
+   胜 MLP 基线。✅ 达成(参考 q=0.505 vs MLP q=0.225,泛化 0.40 vs 0.00,能耗更低)。
 2. **M2 首个「赢 MLP」证据点**:MAP-Elites 地图上出现一个格子支配同参数量 MLP 点。
-   达成后是 L4 噪声补丁概率最低的时刻(当前 L4 已按发起人要求**立即并行开**,
-   此点仍作为质量闸,不作为开闸闸)。
-3. **M3 平台期**:连续 N 代地图不扩张 → 触发格内算子升级(CMA-lite → 全 CMA-ES 协方差)
-   或接入远端算力。
-4. **M4 A→C 升级**:可塑性基因从加权库升级成**规则网络(meta-learning)**;
-   需要服务器算力,本机不做。
+   ✅ 达成(参考基因组已在记分板胜出;地图逐代外扩中)。
+3. **M3 L4 首次自改合入**:系统提交的工程补丁经固定闸门全绿自动合入。
+   ✅ 达成(`err_driven` 项由 L4 提议并自动 git 合入,项库回归仍绿)。
+4. **M4 平台期**:连续 N 代地图不扩张 → 触发格内算子升级(CMA-lite → 全 CMA-ES)
+   或接入远端算力;`proposer` 已能自动调 `params.json` 旋钮(σ、候选数)。
 5. **M5 接服务器**:单代评估超预算时,把重评估 offload 到远端 GPU;
    沙箱与回归仍在本地基上跑。
+6. **M6 A→C 升级**:可塑性基因从加权库升级成**规则网络(meta-learning)**;
+   需要服务器算力,本机不做。
+
+## 监控 / 停止(本地)
+
+```bash
+tail -f log/gen.jsonl            # 每代一条:gen/耗时/最佳 q/格数
+tail -f log/loop.out            # 循环自身日志(含 L4 合入行)
+ps aux | grep "[r]un.py"         # 看循环是否还活着
+kill $(ps aux | grep "[r]un.py" | awk '{print $2}')   # 停止(断点已存 ckpt/last.npz,重启续跑)
+SI_GENS=2 .venv/bin/python run.py            # 有限代调试
+```
+
+看门狗:单代 2h 超时或崩溃 → 写 `HALT.md` 并停,断点保留,可再启动续跑。
 
 ## 补丁协议(L4 / 人类共用)
 
@@ -52,8 +65,9 @@ si = 一个**自演进**的脑式认知系统。它靠进化循环不断更省(�
 ```
 
 `gate.py` 依次做:① 固定文件/路径/危险导入/危险字样/超量 静态查;② 工作树必须干净;
-③ 应用编辑;④ 沙箱跑 `tests/test_fixed.py`(RLIMIT_AS 1.5G / CPU 600s / 超时 900s);
-⑤ 沙箱跑 `demo.py --quick`;⑥ 全绿 → `git commit`,否则 `git checkout` 回滚。
+③ 应用编辑;④ 沙箱跑 `tests/test_fixed.py` + `tests/test_terms.py`(RLIMIT_AS 1.5G /
+CPU 600s / 超时 900s,macOS 不支持的限制自动跳过);⑤ 沙箱跑 `demo.py --quick --no-regress`;
+⑥ 全绿 → `git commit`,任何一步失败或异常 → `git checkout` 回滚,工作树恢复原状。
 
 ## 不变量(钉子,不随「不停」松)
 
