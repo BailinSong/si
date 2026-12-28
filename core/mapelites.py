@@ -1,11 +1,12 @@
 """MAP-Elites + 格内自适应-λ(CMA-lite)。L4 可改区。
-ponytail: CMA-lite = 均值 + 自适应 σ(接受×shrink、拒绝×grow);平台期或接服务器后升级完整 CMA-ES 协方差。
+ponytail: 采样为坐标缩放版(σ=域宽分数, eta/tau 量级差 ~5 个数量级, 标量 σ 必瘸);
+平台期升级序: 坐标缩放 CMA-lite → 全局精英 CMA-ES → 服务器算力。
 格数/候选数由 params.json 运行时可调(L4 效率优先旋钮)。"""
 import json
 import os
 import numpy as np
 
-from .genome import random_genome, mutate, REFERENCE, n_cont, ghash
+from .genome import random_genome, mutate, REFERENCE, n_cont, ghash, cont_scale, sanitize_cont
 from .evaluator import fitness
 
 PARAMS = os.path.join(os.path.dirname(__file__), "..", "params.json")
@@ -68,7 +69,7 @@ class Archive:
             if m[0] is None:
                 continue
             cands = []
-            s = m[2] + rng.normal(0, m[3], n_cont())
+            s = sanitize_cont(m[2] + cont_scale() * rng.normal(0.0, m[3], n_cont()))
             c1 = {k: v.copy() for k, v in m[0].items()}
             c1["cont"] = s
             cands.append((c1, s))
@@ -124,6 +125,8 @@ class Archive:
             mean = np.array(rec["mean"], float)
             mean = (np.pad(mean, (0, n_cont() - len(mean)))
                     if len(mean) < n_cont() else mean[:n_cont()])
+            mean = sanitize_cont(mean)
+            g["cont"] = sanitize_cont(g["cont"])
             arch._meta[b] = [g, rec["fit"], mean,
                              float(rec["sigma"]), int(rec["stall"])]
         return arch

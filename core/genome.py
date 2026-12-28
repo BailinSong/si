@@ -32,6 +32,17 @@ def clip_cont(c):
     return plast, hyper
 
 
+def cont_scale():
+    """每坐标步长缩放:σ 取域宽分数。eta 比 tau 小 ~5 个量级,单一标量 σ 无法兼顾。"""
+    return np.concatenate([HYPER_HI - HYPER_LO, np.full(n_plast(), 4.0)])
+
+
+def sanitize_cont(c):
+    """规范全长 cont:hyper 夹到 [LO,HI],plast 补齐并夹到 ±2。"""
+    plast, hyper = clip_cont(c)
+    return np.concatenate([hyper, plast])
+
+
 def random_cont(rng):
     return np.concatenate([
         rng.uniform(HYPER_LO, HYPER_HI),
@@ -57,7 +68,7 @@ def mutate(g, rng, sigma=0.15):
     n = n_cont()
     old = np.asarray(g["cont"], float)[:n]
     old = np.pad(old, (0, n - len(old))) if len(old) < n else old
-    g["cont"] = old + rng.normal(0.0, sigma, n)
+    g["cont"] = sanitize_cont(old + cont_scale() * rng.normal(0.0, sigma, n))
     return g
 
 
