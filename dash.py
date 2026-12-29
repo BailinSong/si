@@ -280,6 +280,7 @@ async function refresh(){
   knowout(r.knowledge);
   const cw=(r.params&&r.params.curiosity_w!=null)?r.params.curiosity_w:0;
   $('curio').textContent='q 现含好奇心加成(+'+cw+'·max(0,gen-0.5)),curiosity_w 见参数卡';
+  $('params').textContent=JSON.stringify(r.params||{}, null, 1);
   $('dlghint').textContent=r.dialogue?'':'它还没提问过 — 点「让它提问」,它先问自己最没把握的';
 }
 refresh(); setInterval(refresh,3000);
