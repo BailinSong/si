@@ -73,4 +73,9 @@ def _l2_budget(c):
 TERMS.append(dict(name="l2_budget", fn=_l2_budget))
 
 # L4-APPEND
+def _curiosity_probe(c):
+    return np.outer(c["ypre"], 1.0 - c["yq"]) * c["w"]
+
+TERMS.append(dict(name="curiosity_probe", fn=_curiosity_probe))
+
 
