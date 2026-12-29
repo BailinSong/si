@@ -63,6 +63,27 @@ def unused_candidates():
     return out
 
 
+def _shape_ok(src):
+    """静态形状自检: 在两种代表 (P,Q) 下 exec 候选 fn, 须不崩且返回 (P,Q)。
+    治 LLM 产形状崩项(如 ypre-yq, P≠Q 广播崩)→ 白烧一个 L4 tick 才被闸门否决; 提前在提案期拦下。
+    只在提案期做廉价体检, 合入仍须过固定 gate.py 全量回归(评测器固定是前提)。"""
+    import numpy as np
+    for P, Q in ((20, 8), (16, 16)):
+        rng = np.random.default_rng(0)
+        g = {"np": np, "TERMS": []}
+        try:
+            exec(compile(src, "<llm_candidate>", "exec"), g)
+            fn = g["TERMS"][-1]["fn"]
+            c = dict(ypre=rng.random(P), yq=rng.random(Q), elig=rng.random(P),
+                     ap=rng.random((P, Q)), aq=rng.random((P, Q)),
+                     w=rng.random((P, Q)), w0=rng.random((P, Q)), n_mod=0.5)
+            if fn(c).shape != (P, Q):
+                return False
+        except Exception:
+            return False
+    return True
+
+
 def llm_candidate(arch):
     """LLM 候选源(自迭代通道):默认关——params.json "llm_propose" 为真且 llm.json 存在才工作。
     LLM 按 err_driven 风格提一个**新可塑性项**(只用 ctx 键 ypre,yq,elig,ap,aq,w,w0,n_mod),
@@ -76,10 +97,14 @@ def llm_candidate(arch):
     from . import llm as L
     gens = [l for l in open(os.path.join(ROOT, "log", "gen.jsonl")) if l.strip()][-10:]
     stalls = "; ".join("%s stall %d" % (list(m), meta[4]) for m, meta in arch._meta.items()) or "无"
-    system = ("你是 si 的 L4 自迭代提议者。提一个新可塑性项,风格照 candidate_terms.py 的 err_driven: "
-              "Python 函数 _<name>(c),c 只有键 ypre, yq, elig, ap, aq, w, w0, n_mod(numpy), "
-              "返回 dW 张量形状 (pre,post),可用 np。src 须含一行 "
-              'TERMS.append(dict(name="<name>", fn=_<name>))。'
+    system = ("你是 si 的 L4 自迭代提议者。提一个新可塑性项,风格照 candidate_terms.py 的 err_driven。"
+              "Python 函数 _<name>(c),c 是 numpy 字典, 对**每条边调用一次、各边形状不同**;各键形状:"
+              "ypre=(P,) 前膜活动向量, yq=(Q,) 后膜活动向量, elig=(P,) 资格痕, "
+              "ap/aq/w/w0 均为 (P,Q) 矩阵, n_mod 是标量。P、Q 随边变化(如 20/16/8), fn 必须对所有 P,Q 通用。"
+              "**返回 dW 必须是 (P,Q)**。安全骨架: np.outer(ypre,yq) 或 np.outer(elig,yq) 得 (P,Q); 或直接用 "
+              "w/w0/ap/aq(已是 (P,Q)); 或同形 (P,Q) 张量逐元素运算; 可乘标量。"
+              "**严禁**把长度 P 的向量与长度 Q 的向量逐元素相加/减/乘(维度对不上, 会崩)。"
+              'src 须含一行 TERMS.append(dict(name="<name>", fn=_<name>))。'
               'JSON: {"name": "蛇形名", "note": "<一行中文说明>", "src": "<完整代码>"}')
     try:
         d = L.json_ask("最近 10 代:\n" + "".join(gens) + "\n各 cell stall:\n" + stalls +
@@ -97,6 +122,9 @@ def llm_candidate(arch):
         raise RuntimeError("llm_candidate: src 语法错误(%s)" % str(e.msg)[:80])
     if "TERMS.append" not in src:
         raise RuntimeError("llm_candidate: src 缺 TERMS.append")
+    if not _shape_ok(src):
+        mark_rejected(name)  # 形状崩: 记墓碑, LLM 不再重造, 也不进池(省得白烧一个 L4 tick)
+        return None
     taken = set(re.findall(r'name="(\w+)"', open(TERMS_FILE).read()))
     from .candidate_terms import CANDIDATES
     taken |= {c["name"] for c in CANDIDATES}
