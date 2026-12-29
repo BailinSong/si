@@ -1,0 +1,58 @@
+"""语言层 v0——让存档最优个体「提问」;一个问题=一条可检验的预测;
+提问策略=最不确定优先(好奇采样);世界=冻结确定性数据,不是考卷。
+成本:每次 predict ~70 步 Sim(约 0.3s),8 问 ≈ 3s;面板按需调用,不进进化循环。
+ponytail: 提问固定取存档里同一个体的读出头,世界=8 条冻结三元组,
+个体变强后问题应升级为「预测它没学过的组合」(换 world 种子/负样本)。"""
+import json
+import os
+import time
+
+import numpy as np
+from .brain import Sim
+from .evaluator import build_seq, triples
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LOG = os.path.join(ROOT, "log", "dialogue.jsonl")
+
+
+def world():
+    """8 条「世界事实」= 冻结评测器的确定性三元组(纯数据,评测器本身没被改动)。"""
+    return triples(999, 8)
+
+
+def predict(g, olt, seed=0):
+    """给定三元组 (o,l,t):把 (o,t) 线索喂进个体,读出 8 位置分布。
+    返回 (p, ent):p=(8,) 位置概率;ent=归一化熵 ∈[0,1](1=最不确定)。"""
+    x, tests = build_seq([olt], 1)
+    out, _ = Sim(g, seed).run(x, np.zeros(len(x)))
+    t0, L, _loc, _r = tests[0]
+    p = out[t0:t0 + L].mean(axis=0)
+    p = np.clip(p, 1e-6, None)
+    p = p / p.sum()
+    ent = float(-(p * np.log(p)).sum() / np.log(8))
+    return p, ent
+
+
+def dialogue(g, n_q=8, seed=0):
+    """让 g「提问」n_q 条世界事实:逐条 predict,按不确定度降序先问最没把握的。
+    返回面板 dict(qs 只回面板);另向 log/dialogue.jsonl 追加一行摘要(不写 qs)。"""
+    facts, seen = [], set()
+    for (o, l, t) in world():
+        if (o, t) in seen:
+            continue
+        seen.add((o, t))
+        facts.append((o, l, t))
+        if len(facts) == n_q:
+            break
+    qs = []
+    for (o, l, t) in facts:
+        p, ent = predict(g, (o, l, t), seed)
+        pred = int(p.argmax())
+        qs.append(dict(o=o, t=t, pred=pred, true=l, hit=(pred == l),
+                      conf=round(float(p.max()), 3), ent=round(ent, 3)))
+    qs.sort(key=lambda q: -q["ent"])
+    acc = round(sum(q["hit"] for q in qs) / len(qs), 3) if qs else 0.0
+    with open(LOG, "a") as f:
+        f.write(json.dumps(dict(ts=time.time(), seed=seed, acc=acc,
+                                asked_unfirst=qs[0]["ent"] if qs else None)) + "\n")
+    return dict(seed=seed, n=n_q, acc=acc, qs=qs)

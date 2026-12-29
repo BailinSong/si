@@ -22,6 +22,13 @@ The live loop goes further: the evolved MAP-Elites best now scores **q ≈ 1.06*
 both the hand-tuned reference (**0.505**) and the MLP baseline (**0.225**) —
 and that number keeps growing while `run.py` runs.
 
+It now steers its own studying (stages A–C): an **active curriculum** probes an
+8-exam pool and takes the paper it is weakest on (the frozen grader never
+changes — only which paper it sits); the score carries a **curiosity bonus**
+(`+w·max(0, gen−0.5)`, w from `params.json`); and `core/lingua.py` lets the
+archive's best individual **ask testable questions about the world,
+uncertainty-first** (the panel's "它在提问" card).
+
 ---
 
 ## Why this is different

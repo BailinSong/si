@@ -26,6 +26,20 @@ def loop_alive():
         return None
 
 
+def _last_jsonl(path):
+    """取 jsonl 最后一行可解析的 dict(末行可能正被写一半);无文件/无有效行 → None。"""
+    if not os.path.exists(path):
+        return None
+    with open(path) as f:
+        lines = [l for l in f if l.strip()]
+    for l in reversed(lines):
+        try:
+            return json.loads(l)
+        except ValueError:
+            continue
+    return None
+
+
 def get_state():
     st = {"alive": loop_alive(), "halt": os.path.exists(os.path.join(ROOT, "HALT.md"))}
     series = []
@@ -50,6 +64,8 @@ def get_state():
         st["params"] = json.load(open(os.path.join(ROOT, "params.json")))
     except Exception:
         st["params"] = {}
+    st["dialogue"] = _last_jsonl(os.path.join(ROOT, "log", "dialogue.jsonl"))
+    st["curriculum"] = _last_jsonl(os.path.join(ROOT, "log", "curriculum.jsonl"))
     return st
 
 
@@ -99,6 +115,16 @@ def run_test(seed):
             "total_secs": round(time.time() - t0, 1), "rows": rows}
 
 
+def run_dialogue(n):
+    """让存档最优个体「提问」n 条(好奇采样);复用 _test_lock 由路由持有。"""
+    from core.mapelites import quality
+    from core import lingua
+    arch = load_archive()
+    _best, cell = max(arch._meta.items(), key=lambda kv: quality(kv[1][1]))
+    g = {k: v.copy() for k, v in cell[0].items()}
+    return lingua.dialogue(g, n_q=n)
+
+
 PAGE = r"""<!doctype html><html lang=zh><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1">
 <title>si · 进化监控 & 智能测试</title>
@@ -137,12 +163,20 @@ pre{font-size:11px;color:#8b949e;white-space:pre-wrap;word-break:break-all;margi
 <div><span>循环</span><b id=alive class=ok>…</b></div>
 </div>
 <svg id=chart viewBox="0 0 600 150" preserveAspectRatio=none></svg>
+<div id=curric class=sub style="margin-top:6px"></div>
 </div>
 <div class=card><h2>考它一下(确定性 · 换种子换题)</h2>
+<div id=curio class=sub style="margin-bottom:8px"></div>
 种子 <input id=seedin type=number value=34 min=0 max=99999>
 <button id=go>开考</button>
 <span id=busy></span>
 <div id=testout></div>
+</div>
+<div class=card><h2>它在提问(好奇采样)</h2>
+<button id=ask>让它提问</button>
+<span id=dlgbusy class=sub></span>
+<div id=dlgout></div>
+<div id=dlghint class=sub style="margin-top:6px"></div>
 </div>
 <div class=card><h2>系统动态(git / L4 自改)</h2>
 <pre id=commits>…</pre>
@@ -169,6 +203,20 @@ function chart(series){
     dots+
     '<text x="8" y="'+(H-8)+'" fill="#8b949e" font-size="11">'+s[0].gen+'→'+s[s.length-1].gen+' 代 · 红=q('+q0.toFixed(3)+'~'+q1.toFixed(3)+') · 灰=格子数('+c0+'~'+c1+')</text>';
 }
+function curric(c){
+  const el=$('curric');
+  if(!c){el.innerHTML='';return}
+  if(c.pool_q){ // probe 行: 8 卷池, 竖条高度∝q(最大 40px), 悬停看 seed
+    const bars=Object.entries(c.pool_q).map(kv=>{
+      const s=String(kv[0]), v=+kv[1]||0, h=Math.max(1,Math.round(Math.min(1,v)*40));
+      return '<div title="seed '+s+' · q='+v.toFixed(3)+'" style="width:8px;height:'+h+'px;background:#3fb950;border-radius:2px"></div>';
+    }).join('');
+    el.innerHTML='<span>主动课表 · 8 卷池(竖条高度∝q):</span>'+
+      '<div style="display:flex;gap:5px;align-items:flex-end;height:40px;margin-top:4px">'+bars+'</div>';
+  } else { // pick 行: 只显文字
+    el.innerHTML='当前考卷 seed='+(c.es!=null?c.es:'-')+' · 弱点自评 '+(c.weakest_q!=null?c.weakest_q:'-')+'(8 卷池,主动课表)';
+  }
+}
 async function refresh(){
   let r;
   try{ r=await fetch('/api/state').then(x=>x.json()); }
@@ -182,6 +230,10 @@ async function refresh(){
   chart(r.series);
   $('commits').textContent=(r.commits&&r.commits.length)?r.commits.join('\n'):'无';
   $('patchinfo').textContent='L4 自动合并补丁 '+(r.n_patches??0)+' 个 · '+(r.halt?'⚠ 看门狗已挂起(HALT.md)':'循环正常');
+  curric(r.curriculum);
+  const cw=(r.params&&r.params.curiosity_w!=null)?r.params.curiosity_w:0;
+  $('curio').textContent='q 现含好奇心加成(+'+cw+'·max(0,gen-0.5)),curiosity_w 见参数卡';
+  $('dlghint').textContent=r.dialogue?'':'它还没提问过 — 点「让它提问」,它先问自己最没把握的';
 }
 refresh(); setInterval(refresh,3000);
 $('go').onclick=async()=>{
@@ -207,6 +259,24 @@ $('go').onclick=async()=>{
       '<div class=sub>种子 '+t.seed+' · 用时 '+t.total_secs+'s · MLP 行为固定对照(不随种子变) · 评测器属冻结地基</div>';
     $('testout').innerHTML=html; $('busy').textContent='';
   }catch(e){ $('busy').textContent='测试失败: '+e.message; }
+  btn.disabled=false;
+};
+$('ask').onclick=async()=>{
+  const btn=$('ask'); if(btn.disabled)return;
+  btn.disabled=true;
+  $('dlgbusy').textContent='提问中(约 3 秒: 逐条世界事实读位置分布)…';
+  try{
+    const d=await fetch('/api/dialogue?n=8').then(async x=>{
+      if(!x.ok){let m='HTTP '+x.status;try{m=(await x.json()).error||m}catch(_){}throw new Error(m)}
+      return x.json();});
+    let h='<table><tr><th>序</th><th>题(物体·时间)</th><th>它答</th><th>世界</th><th>对/✗</th><th>置信</th><th>不确定</th></tr>';
+    d.qs.forEach((q,i)=>{
+      h+='<tr><td>'+(i+1)+'</td><td>'+q.o+' · '+q.t+'</td><td>'+q.pred+'</td><td>'+q.true+'</td>'+
+        '<td class="'+(q.hit?'ok':'bad')+'">'+(q.hit?'✓':'✗')+'</td><td>'+q.conf+'</td><td>'+q.ent+'</td></tr>';
+    });
+    h+='</table><div class=sub>8 问对 '+d.acc+' · 它先问的是它最没把握的(好奇采样)</div>';
+    $('dlgout').innerHTML=h; $('dlgbusy').textContent='';
+  }catch(e){ $('dlgbusy').textContent='提问失败: '+e.message; }
   btn.disabled=false;
 };
 </script></body></html>"""
@@ -247,6 +317,24 @@ class H(BaseHTTPRequestHandler):
                 return
             try:
                 self._json(run_test(seed))
+            except Exception as e:
+                self._json({"error": str(e)}, 500)
+            finally:
+                _test_lock.release()
+        elif p == "/api/dialogue":
+            from urllib.parse import parse_qs
+            q = parse_qs(self.path.split("?", 1)[1])
+            try:
+                n = int(q.get("n", ["8"])[0])
+            except ValueError:
+                self._json({"error": "n 需为整数"}, 400)
+                return
+            n = min(max(n, 1), 8)
+            if not _test_lock.acquire(blocking=False):
+                self._json({"error": "开考或提问进行中"}, 409)
+                return
+            try:
+                self._json(run_dialogue(n))
             except Exception as e:
                 self._json({"error": str(e)}, 500)
             finally:
