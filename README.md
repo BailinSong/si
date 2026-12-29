@@ -27,7 +27,10 @@ It now steers its own studying (stages A–C): an **active curriculum** probes a
 changes — only which paper it sits); the score carries a **curiosity bonus**
 (`+w·max(0, gen−0.5)`, w from `params.json`); and `core/lingua.py` lets the
 archive's best individual **ask testable questions about the world,
-uncertainty-first** (the panel's "它在提问" card).
+uncertainty-first** (the panel's "它在提问" card). It also **actively asks the
+LLM coach for new knowledge on its weakest paper** — `lingua.request_knowledge`
+fetches a coach-built world and measures a before/after two-pass lesson
+(`log/knowledge.jsonl`, the panel's "它主动向教练索取知识" card).
 
 ---
 

@@ -76,7 +76,13 @@ def main():
         if arch.gen % 5 == 0:
             l4_tick(arch)
             best = max(arch._meta.values(), key=lambda m: quality(m[1], cw))[0]
-            cur.refresh(best, cw)
+            pool_q = cur.refresh(best, cw)
+            from core import lingua
+            weak, wq = min(pool_q.items(), key=lambda kv: kv[1])
+            try:
+                lingua.request_knowledge(best, "考卷 %s q=%s 当前最弱,请教学相关但新的知识" % (weak, wq))
+            except Exception as e:
+                print("知识索取失败(gen%d, 降级不阻断循环): %s" % (arch.gen, str(e)[:120]))
         cap = int(os.environ.get("SI_GENS", "0"))
         if cap and arch.gen >= cap:
             break

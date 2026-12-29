@@ -66,6 +66,7 @@ def get_state():
         st["params"] = {}
     st["dialogue"] = _last_jsonl(os.path.join(ROOT, "log", "dialogue.jsonl"))
     st["curriculum"] = _last_jsonl(os.path.join(ROOT, "log", "curriculum.jsonl"))
+    st["knowledge"] = _last_jsonl(os.path.join(ROOT, "log", "knowledge.jsonl"))
     return st
 
 
@@ -201,6 +202,10 @@ pre{font-size:11px;color:#8b949e;white-space:pre-wrap;word-break:break-all;margi
 <div id=dlgout></div>
 <div id=dlghint class=sub style="margin-top:6px"></div>
 </div>
+<div class=card><h2>它主动向教练索取知识(最弱处)</h2>
+<div id=knowout class=sub>…</div>
+<div class=sub style="margin-top:6px">每个 L4 tick 它按自身最弱处请教练造一节新课;学前/学后=两遍回放对照,只写日志,不计进化分</div>
+</div>
 <div class=card><h2>AI 教练出题(训练外)</h2>
 <button id=ex>出题考它</button>
 <span id=exbusy class=sub></span>
@@ -252,6 +257,12 @@ function curric(c){
     el.innerHTML='当前考卷 seed='+(c.es!=null?c.es:'-')+' · 弱点自评 '+(c.weakest_q!=null?c.weakest_q:'-')+'(8 卷池,主动课表)';
   }
 }
+function knowout(k){
+  const el=$('knowout');
+  if(!k){el.textContent='还没索取过 — 每个 L4 tick(每 5 代)它会自动按最弱处向教练要一节新课';return}
+  const up=k.up>0.05?'升':(k.up<-0.05?'降':'平');
+  el.textContent='最弱处「'+(k.hint||'-').slice(0,40)+'…」→ 教练教了「'+k.rule+'」 · 学前 '+(k.pre??0).toFixed(2)+' → 学后 '+(k.post??0).toFixed(2)+'('+up+')';
+}
 async function refresh(){
   let r;
   try{ r=await fetch('/api/state').then(x=>x.json()); }
@@ -266,6 +277,7 @@ async function refresh(){
   $('commits').textContent=(r.commits&&r.commits.length)?r.commits.join('\n'):'无';
   $('patchinfo').textContent='L4 自动合并补丁 '+(r.n_patches??0)+' 个 · '+(r.halt?'⚠ 看门狗已挂起(HALT.md)':'循环正常');
   curric(r.curriculum);
+  knowout(r.knowledge);
   const cw=(r.params&&r.params.curiosity_w!=null)?r.params.curiosity_w:0;
   $('curio').textContent='q 现含好奇心加成(+'+cw+'·max(0,gen-0.5)),curiosity_w 见参数卡';
   $('dlghint').textContent=r.dialogue?'':'它还没提问过 — 点「让它提问」,它先问自己最没把握的';

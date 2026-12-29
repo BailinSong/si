@@ -49,15 +49,19 @@ def exam(n=8, seed_txt=""):
     raise RuntimeError("exam: LLM 出题两次未过验证(%s)" % last)
 
 
-def llm_world(n=8):
+def llm_world(n=8, hint=""):
     """让 LLM 造一个「新世界」:简单规则(如 位置=f(物体,时间))+ n 条符合规则的事实。
-    验证同 exam;rule 截到 60 字内。返回 dict(rule, facts)。"""
+    验证同 exam;rule 截到 60 字内。返回 dict(rule, facts)。hint 非空时,世界围绕学生的弱处设计。"""
     last = "无响应"
     for extra in ("", "\n第二次尝试: 换一个规则"):
         p = ("为 8 物体×8 位置×4 时间的空间设计一个小世界: 规则 = 「位置 = f(物体, 时间)」的简单函数, "
              "再给出 %d 条严格符合该规则且互不重复的事实。o/l/t 必须都是整数索引:"
              "o∈[0,8)、l∈[0,8)、t∈[0,4),不要写汉字名称。"
-             'JSON: {"rule": "<60 字内规则描述>", "facts": [[o,l,t]...]}') % n + extra
+             'JSON: {"rule": "<60 字内规则描述>", "facts": [[o,l,t]...]}') % n
+        if hint:
+            p += ("\n学生自报最弱处: " + str(hint)[:120]
+                  + "。请围绕它设计一个相关但不同的世界(同认知维度, 别照抄考卷事实)。")
+        p += extra
         try:
             d = L.json_ask(p)
             f = _valid(d.get("facts") if isinstance(d, dict) else None, n)

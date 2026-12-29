@@ -58,6 +58,38 @@ def dialogue(g, n_q=8, seed=0):
     return dict(seed=seed, n=n_q, acc=acc, qs=qs)
 
 
+def request_knowledge(g, hint, n_q=5, L=6, seed=0):
+    """si 主动: 就自己最弱处(hint)向教练索取新课 → LLM 造世界(facts) → 同评测器两遍回放
+    (pass A 无奖励 / pass B 按 A 对错放奖励再学)→ 学前/学后对照。世界是 LLM 新造的,不在任何考卷里;
+    本通道只写 log/knowledge.jsonl, 不碰进化分(评测器仍是唯一记分员)。"""
+    from . import coach
+    from .evaluator import WIN_LEN
+    w = coach.llm_world(n_q, hint)
+    facts = [tuple(f) for f in w["facts"]]
+    xL, testsL = build_seq(facts, L)
+    outA, _ = Sim(g, seed).run(xL, np.zeros(len(xL)))
+    rw = np.zeros(len(xL))
+    for (t0, ln, l, _r) in testsL:
+        if int(outA[t0:t0 + WIN_LEN].sum(axis=0).argmax()) == l:
+            rw[t0 + ln - 1] = 1.0
+    outB, _ = Sim(g, seed).run(xL, rw)
+
+    def accs(out):
+        a = np.array([int(out[t0:t0 + WIN_LEN].sum(axis=0).argmax()) == l
+                      for t0, _ln, l, _r in testsL], dtype=float)
+        return a.reshape(L, n_q).mean(axis=1)  # 每轮正确率
+
+    pre, post = accs(outA), accs(outB)
+    row = dict(ts=time.time(), hint=str(hint)[:120], rule=w["rule"], n=n_q,
+               pre=round(float(pre.mean()), 3), post=round(float(post.mean()), 3),
+               up=round(float(post.mean() - pre.mean()), 3))
+    fp = os.path.join(ROOT, "log", "knowledge.jsonl")
+    os.makedirs(os.path.dirname(fp), exist_ok=True)
+    with open(fp, "a") as f:
+        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    return row
+
+
 def dialogue_llm(g, n_q=8, seed=0):
     """同 dialogue(),但世界 = coach.llm_world(n_q) 的 facts(LLM 造的世界,每题 true 取该事实的 l)。
     返回 dict 多 "rule"(世界规则);log 行加 "world":"llm"(冻结世界的行保持原样)。"""
