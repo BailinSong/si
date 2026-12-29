@@ -31,6 +31,8 @@ def l4_tick(arch):
         json.dump(patch, f, ensure_ascii=False)
     import gate
     rc = gate.run(path)
+    if rc != 0 and patch.get("cand_name"):
+        proposer.mark_rejected(patch["cand_name"])  # 被拒候选记墓碑, 下个 tick 跳过, 不再原地打转
     print("L4 gen%d: %s -> %s" % (arch.gen, patch["desc"][:50], "MERGED" if rc == 0 else "rc=%s" % rc))
     return rc
 

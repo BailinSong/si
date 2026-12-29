@@ -11,6 +11,31 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TERMS_FILE = os.path.join(ROOT, "core", "terms.py")
 PARAMS_FILE = os.path.join(ROOT, "params.json")
 LLM_CANDS_FILE = os.path.join(ROOT, "log", "llm_candidates.json")
+REJECTED_FILE = os.path.join(ROOT, "log", "llm_rejected.json")
+
+
+def _rejected_names():
+    """被拒候选墓碑:被固定 gate.py 否决过的候选名。记录后不再重提,
+    治「一个坏候选让 L4 原地打转 N 代」的循环(闸门否决=不合并, 但提案层须记住别再来)。"""
+    if not os.path.exists(REJECTED_FILE):
+        return set()
+    try:
+        d = json.load(open(REJECTED_FILE))
+        return set(d) if isinstance(d, list) else set()
+    except ValueError:
+        return set()
+
+
+def mark_rejected(name):
+    """gate 否决某具名候选后调用:写进墓碑, unused_candidates() 从此跳过它。"""
+    if not name:
+        return
+    names = _rejected_names()
+    if name in names:
+        return
+    names.add(name)
+    with open(REJECTED_FILE, "w") as f:
+        json.dump(sorted(names), f, ensure_ascii=False)
 
 
 def _llm_candidates():
@@ -27,11 +52,12 @@ def _llm_candidates():
 def unused_candidates():
     from .candidate_terms import CANDIDATES
     src = open(TERMS_FILE).read()
-    out = [c for c in CANDIDATES if c["name"] not in src]
+    rej = _rejected_names()
+    out = [c for c in CANDIDATES if c["name"] not in src and c["name"] not in rej]
     used = {c["name"] for c in out}
     for c in _llm_candidates():
         n = c.get("name")
-        if n and n not in src and n not in used:
+        if n and n not in src and n not in used and n not in rej:
             used.add(n)
             out.append(c)
     return out
@@ -75,6 +101,7 @@ def llm_candidate(arch):
     from .candidate_terms import CANDIDATES
     taken |= {c["name"] for c in CANDIDATES}
     taken |= {c.get("name") for c in _llm_candidates() if c.get("name")}
+    taken |= _rejected_names()  # 被拒过的名字不再让 LLM 重造
     if name in taken:  # 冲突换名一次
         name += "_2"
         src = src.replace(name[:-2], name)
@@ -88,6 +115,7 @@ def llm_candidate(arch):
 
 def term_patch(c):
     return {"desc": "L4 term: activate %s — %s" % (c["name"], c["note"][:50]),
+            "cand_name": c["name"],
             "edits": [{"file": "core/terms.py",
                       "old": "# L4-APPEND",
                       "new": "# L4-APPEND\n" + c["src"]}]}
