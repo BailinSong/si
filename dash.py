@@ -125,6 +125,29 @@ def run_dialogue(n):
     return lingua.dialogue(g, n_q=n)
 
 
+def run_exam(n):
+    """AI 教练出题(训练外):coach.exam LLM 出题 → 存档最优个体逐条 predict;不计进化分。"""
+    from core.mapelites import quality
+    from core import lingua, coach
+    arch = load_archive()
+    _best, cell = max(arch._meta.items(), key=lambda kv: quality(kv[1][1]))
+    g = {k: v.copy() for k, v in cell[0].items()}
+    facts = coach.exam(n)
+    rows = []
+    for (o, l, t) in facts:
+        p, _ = lingua.predict(g, (o, l, t))
+        pred = int(p.argmax())
+        rows.append({"o": o, "t": t, "pred": pred, "true": l, "hit": pred == l})
+    acc = round(sum(r["hit"] for r in rows) / len(rows), 3) if rows else 0.0
+    return {"exam": facts, "rows": rows, "acc": acc}
+
+
+def run_assess():
+    """AI 教练看现状:3 行评估 + 1 条建议(仅供参考,进系统须过 gate.py)。"""
+    from core import coach
+    return {"text": coach.assess()}
+
+
 PAGE = r"""<!doctype html><html lang=zh><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1">
 <title>si · 进化监控 & 智能测试</title>
@@ -177,6 +200,18 @@ pre{font-size:11px;color:#8b949e;white-space:pre-wrap;word-break:break-all;margi
 <span id=dlgbusy class=sub></span>
 <div id=dlgout></div>
 <div id=dlghint class=sub style="margin-top:6px"></div>
+</div>
+<div class=card><h2>AI 教练出题(训练外)</h2>
+<button id=ex>出题考它</button>
+<span id=exbusy class=sub></span>
+<div id=exout></div>
+<div class=sub style="margin-top:6px">训练外考卷,不计入进化分(记分只认冻结评测器)</div>
+</div>
+<div class=card><h2>AI 评估</h2>
+<button id=as>请教练看</button>
+<span id=asbusy class=sub></span>
+<div id=asout></div>
+<div class=sub style="margin-top:6px">建议仅供参考,进系统须过 gate.py</div>
 </div>
 <div class=card><h2>系统动态(git / L4 自改)</h2>
 <pre id=commits>…</pre>
@@ -279,6 +314,37 @@ $('ask').onclick=async()=>{
   }catch(e){ $('dlgbusy').textContent='提问失败: '+e.message; }
   btn.disabled=false;
 };
+$('ex').onclick=async()=>{
+  const btn=$('ex'); if(btn.disabled)return;
+  btn.disabled=true;
+  $('exbusy').textContent='出题中(约 10 秒: LLM 出题 + 逐条作答)…';
+  try{
+    const e=await fetch('/api/exam?n=8').then(async x=>{
+      if(!x.ok){let m='HTTP '+x.status;try{m=(await x.json()).error||m}catch(_){}throw new Error(m)}
+      return x.json();});
+    let h='<table><tr><th>序</th><th>题(物体·时间)</th><th>它答</th><th>世界</th><th>对/✗</th></tr>';
+    e.rows.forEach((q,i)=>{
+      h+='<tr><td>'+(i+1)+'</td><td>'+q.o+' · '+q.t+'</td><td>'+q.pred+'</td><td>'+q.true+'</td>'+
+        '<td class="'+(q.hit?'ok':'bad')+'">'+(q.hit?'✓':'✗')+'</td></tr>';
+    });
+    h+='</table><div class=sub>'+e.rows.length+' 题答对率 '+e.acc+'</div>';
+    $('exout').innerHTML=h; $('exbusy').textContent='';
+  }catch(err){ $('exbusy').textContent='出题失败: '+err.message; }
+  btn.disabled=false;
+};
+$('as').onclick=async()=>{
+  const btn=$('as'); if(btn.disabled)return;
+  btn.disabled=true;
+  $('asbusy').textContent='教练在看(约 10 秒)…';
+  try{
+    const a=await fetch('/api/assess').then(async x=>{
+      if(!x.ok){let m='HTTP '+x.status;try{m=(await x.json()).error||m}catch(_){}throw new Error(m)}
+      return x.json();});
+    $('asout').innerHTML='<pre style="white-space:pre-wrap">'+a.text.replace(/&/g,'&amp;').replace(/</g,'&lt;')+'</pre>';
+    $('asbusy').textContent='';
+  }catch(err){ $('asbusy').textContent='评估失败: '+err.message; }
+  btn.disabled=false;
+};
 </script></body></html>"""
 
 
@@ -335,6 +401,24 @@ class H(BaseHTTPRequestHandler):
                 return
             try:
                 self._json(run_dialogue(n))
+            except Exception as e:
+                self._json({"error": str(e)}, 500)
+            finally:
+                _test_lock.release()
+        elif p in ("/api/exam", "/api/assess"):
+            from urllib.parse import parse_qs
+            q = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
+            if p == "/api/exam":
+                try:
+                    n = min(max(int(q.get("n", ["8"])[0]), 1), 8)
+                except ValueError:
+                    self._json({"error": "n 需为整数"}, 400)
+                    return
+            if not _test_lock.acquire(blocking=False):
+                self._json({"error": "教练忙"}, 409)
+                return
+            try:
+                self._json(run_exam(n) if p == "/api/exam" else run_assess())
             except Exception as e:
                 self._json({"error": str(e)}, 500)
             finally:

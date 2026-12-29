@@ -56,3 +56,27 @@ def dialogue(g, n_q=8, seed=0):
         f.write(json.dumps(dict(ts=time.time(), seed=seed, acc=acc,
                                 asked_unfirst=qs[0]["ent"] if qs else None)) + "\n")
     return dict(seed=seed, n=n_q, acc=acc, qs=qs)
+
+
+def dialogue_llm(g, n_q=8, seed=0):
+    """同 dialogue(),但世界 = coach.llm_world(n_q) 的 facts(LLM 造的世界,每题 true 取该事实的 l)。
+    返回 dict 多 "rule"(世界规则);log 行加 "world":"llm"(冻结世界的行保持原样)。"""
+    from . import coach
+    w = coach.llm_world(n_q)
+    seen = set()
+    qs = []
+    for (o, l, t) in w["facts"]:
+        if (o, t) in seen:
+            continue
+        seen.add((o, t))
+        p, ent = predict(g, (o, l, t), seed)
+        pred = int(p.argmax())
+        qs.append(dict(o=o, t=t, pred=pred, true=l, hit=(pred == l),
+                       conf=round(float(p.max()), 3), ent=round(ent, 3)))
+    qs.sort(key=lambda q: -q["ent"])
+    acc = round(sum(q["hit"] for q in qs) / len(qs), 3) if qs else 0.0
+    with open(LOG, "a") as f:
+        f.write(json.dumps(dict(ts=time.time(), seed=seed, acc=acc,
+                                asked_unfirst=qs[0]["ent"] if qs else None,
+                                world="llm")) + "\n")
+    return dict(seed=seed, n=n_q, acc=acc, qs=qs, rule=w["rule"], world="llm")
