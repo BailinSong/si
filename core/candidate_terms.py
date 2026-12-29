@@ -25,4 +25,14 @@ CANDIDATES = [
             "TERMS.append(dict(name=\"l2_budget\", fn=_l2_budget))\n"
         ),
     ),
+    dict(
+        name="curiosity_probe",
+        note="显著性门控惊奇:已大的连接遇到 post 未发放(惊奇)时放大增强——越在乎的连接越被意外调深(好奇心机制)",
+        src=(
+            "def _curiosity_probe(c):\n"
+            "    return np.outer(c[\"ypre\"], 1.0 - c[\"yq\"]) * c[\"w\"]\n"
+            "\n"
+            "TERMS.append(dict(name=\"curiosity_probe\", fn=_curiosity_probe))\n"
+        ),
+    ),
 ]

@@ -22,8 +22,8 @@ def load_params():
     return p
 
 
-def quality(f):
-    return f["eff"] + f["gen"] - 0.5 * f["cost"]
+def quality(f, cw=0.0):
+    return f["eff"] + f["gen"] - 0.5 * f["cost"] + cw * max(0.0, f["gen"] - 0.5)
 
 
 def bucketize(f, cells):
@@ -40,6 +40,7 @@ class Archive:
         self.cands = p["candidates"]
         self.gen = 0
         self._meta = {}
+        self.cw = p.get("curiosity_w", 0.0)
 
     def _cell(self, b):
         return self._meta.setdefault(b, [None, None, np.zeros(n_cont()),
@@ -54,7 +55,7 @@ class Archive:
     def _insert(self, g, f):
         b = bucketize(f, self.cells)
         m = self._cell(b)
-        if m[0] is None or quality(f) > quality(m[1]):
+        if m[0] is None or quality(f, self.cw) > quality(m[1], self.cw):
             cont = np.asarray(g["cont"], float)[:n_cont()]
             m[0] = {k: v.copy() for k, v in g.items()}
             m[1] = f
@@ -63,6 +64,7 @@ class Archive:
 
     def step(self, rng, eval_seed=None):
         p = load_params()
+        self.cw = p.get("curiosity_w", self.cw)
         self.cands = p["candidates"]
         es = self.gen if eval_seed is None else eval_seed
         for b in list(self._meta.keys()):
@@ -79,7 +81,7 @@ class Archive:
                 fc = fitness(c, es)
                 nb = bucketize(fc, self.cells)
                 if nb == b:
-                    if quality(fc) > quality(m[1]):
+                    if quality(fc, self.cw) > quality(m[1], self.cw):
                         m[0] = c
                         m[1] = fc
                         m[2] = cs if cs is not None else np.asarray(c["cont"], float)
@@ -93,7 +95,7 @@ class Archive:
                 else:
                     # MAP-Elites 跨格路由: 好个体落到别的格 → 空格入格/更优替换(重种 σ), 保多样性
                     mt = self._cell(nb)
-                    if mt[0] is None or quality(fc) > quality(mt[1]):
+                    if mt[0] is None or quality(fc, self.cw) > quality(mt[1], self.cw):
                         mt[0] = {k: v.copy() for k, v in c.items()}
                         mt[1] = fc
                         mt[2] = sanitize_cont(np.asarray(c["cont"], float))

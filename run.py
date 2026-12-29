@@ -42,21 +42,25 @@ def _alarm(sig, frame):
 
 
 def main():
-    from core.mapelites import Archive, quality
+    from core.mapelites import Archive, quality, load_params
+    from core.curriculum import ActiveCurriculum
     rng = np.random.default_rng(int(time.time()) & 0x7FFFFFFF)
     arch = Archive.load(CKPT, rng)
     if arch is None:
         arch = Archive(rng)
         arch.spawn(rng)
         print("spawned gen0: %d cells" % len(arch._meta))
+    cur = ActiveCurriculum()
     os.makedirs(os.path.dirname(CKPT), exist_ok=True)
     os.makedirs(os.path.dirname(LOG), exist_ok=True)
     while True:
         signal.signal(signal.SIGALRM, _alarm)
         signal.alarm(WATCHDOG_S)
         t0 = time.time()
+        cw = load_params().get("curiosity_w", 0.0)
+        es = cur.pick(arch.gen)
         try:
-            arch.step(rng)
+            arch.step(rng, eval_seed=es)
         except _Halt:
             print("WATCHDOG: 单代超时,挂起(断点已存,可重启续跑)")
             return 1
@@ -64,13 +68,15 @@ def main():
             signal.alarm(0)
         arch.save(CKPT)
         line = dict(gen=arch.gen, t=round(time.time() - t0, 1),
-                    best_q=round(max(quality(f) for _, f, *_ in arch._meta.values()), 4),
+                    best_q=round(max(quality(f, cw) for _, f, *_ in arch._meta.values()), 4),
                     cells=len(arch._meta))
         with open(LOG, "a") as fh:
             fh.write(json.dumps(line) + "\n")
         print(line)
         if arch.gen % 5 == 0:
             l4_tick(arch)
+            best = max(arch._meta.values(), key=lambda m: quality(m[1], cw))[0]
+            cur.refresh(best, cw)
         cap = int(os.environ.get("SI_GENS", "0"))
         if cap and arch.gen >= cap:
             break

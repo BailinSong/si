@@ -3,5 +3,6 @@
   "candidates": 2,
   "sigma0": 0.5,
   "sigma_min": 0.05,
-  "sigma_max": 0.9
+  "sigma_max": 0.9,
+  "curiosity_w": 0.5
 }
