@@ -1,0 +1,260 @@
+"""si 面板:盯进化进度 + 考 si 的智能。
+用法: .venv/bin/python dash.py   →  浏览器开 http://localhost:8731
+零第三方依赖(stdlib + numpy + 项目 core);只读地基,不碰进化循环的状态。
+  进度: log/gen.jsonl + ckpt/last.npz + git log + run.py 存活
+  测试: 固定评测器同种子三方对照(进化最优 vs 手调参考 vs 同参数量 MLP)"""
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, ROOT)
+PORT = int(os.environ.get("SI_DASH_PORT", "8731"))
+CKPT = os.path.join(ROOT, "ckpt", "last.npz")
+LOG = os.path.join(ROOT, "log", "gen.jsonl")
+
+
+def loop_alive():
+    try:
+        return subprocess.run(["pgrep", "-f", "Python run\\.py"],
+                              capture_output=True, timeout=5).returncode == 0
+    except Exception:
+        return None
+
+
+def get_state():
+    st = {"alive": loop_alive(), "halt": os.path.exists(os.path.join(ROOT, "HALT.md"))}
+    series = []
+    if os.path.exists(LOG):
+        with open(LOG) as f:
+            series = [json.loads(l) for l in f if l.strip()]
+    st["series"] = series[-400:]
+    last = series[-1] if series else {}
+    for k in ("gen", "best_q", "cells", "t"):
+        st[k] = last.get(k)
+    try:
+        st["commits"] = subprocess.run(["git", "log", "--oneline", "-8"], cwd=ROOT,
+                                       capture_output=True, text=True, timeout=10).stdout.splitlines()
+    except Exception:
+        st["commits"] = []
+    try:
+        st["n_patches"] = len([p for p in os.listdir(os.path.join(ROOT, "log"))
+                               if p.startswith("l4_patch_")])
+    except Exception:
+        st["n_patches"] = 0
+    try:
+        st["params"] = json.load(open(os.path.join(ROOT, "params.json")))
+    except Exception:
+        st["params"] = {}
+    return st
+
+
+def load_archive():
+    import numpy as np
+    from core.mapelites import Archive
+    rng = np.random.default_rng(0)
+    for _ in range(6):
+        try:
+            a = Archive.load(CKPT, rng)
+            if a is not None:
+                return a
+            break
+        except Exception:
+            time.sleep(1.5)  # 循环正在写 npz(6KB, 毫秒级竞争), 稍等重试
+    raise RuntimeError("ckpt/last.npz 暂不可读(进化循环可能正在写)")
+
+
+_test_lock = threading.Lock()
+
+
+def run_test(seed):
+    import numpy as np
+    from core.mapelites import quality
+    from core.evaluator import fitness, mlp_point
+    from core.genome import REFERENCE
+    arch = load_archive()
+    best_b, cell = max(arch._meta.items(), key=lambda kv: quality(kv[1][1]))
+    g = {k: v.copy() for k, v in cell[0].items()}
+    t0 = time.time()
+    fb = fitness(g, seed)
+    t1 = time.time()
+    fr = fitness({k: np.array(v) for k, v in REFERENCE.items()}, seed)
+    fm = mlp_point()
+    rows = [
+        {"name": "进化最优 (gen %d, 格%s)" % (arch.gen, list(best_b)),
+         "eff": round(fb["eff"], 3), "gen": round(fb["gen"], 3), "cost": round(fb["cost"], 3),
+         "q": round(quality(fb), 4), "secs": round(t1 - t0, 1), "detail": fb["detail"]},
+        {"name": "手调参考 (同种子)",
+         "eff": round(fr["eff"], 3), "gen": round(fr["gen"], 3), "cost": round(fr["cost"], 3),
+         "q": round(quality(fr), 4)},
+        {"name": "同参数量 MLP 对照 (固定)",
+         "eff": round(fm["eff"], 3), "gen": round(fm["gen"], 3), "cost": round(fm["cost"], 3),
+         "q": round(quality(fm), 4)},
+    ]
+    return {"seed": seed, "arch_gen": arch.gen, "cells": len(arch._meta),
+            "total_secs": round(time.time() - t0, 1), "rows": rows}
+
+
+PAGE = r"""<!doctype html><html lang=zh><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<title>si · 进化监控 & 智能测试</title>
+<style>
+:root{color-scheme:dark}
+body{margin:0;background:#0d1117;color:#e6edf3;font:14px/1.5 -apple-system,"PingFang SC",sans-serif;padding:20px}
+h1{font-size:18px;margin:0 0 4px}
+.sub{color:#8b949e;font-size:12px;margin-bottom:16px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;max-width:1080px}
+.card{background:#161b22;border:1px solid #30363d;border-radius:10px;padding:14px}
+.card h2{font-size:12px;color:#8b949e;margin:0 0 10px;letter-spacing:.5px}
+.big{display:flex;gap:18px;flex-wrap:wrap}
+.big b{font-size:24px;display:block}
+.big span{color:#8b949e;font-size:12px}
+.ok{color:#3fb950}.bad{color:#f85149}
+svg{width:100%;height:150px;display:block}
+button{background:#238636;color:#fff;border:0;border-radius:6px;padding:6px 14px;font-size:13px;cursor:pointer}
+button:disabled{background:#21262d;color:#8b949e;cursor:default}
+input[type=number]{width:70px;background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:5px}
+table{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px}
+td,th{padding:5px 6px;text-align:right;border-bottom:1px solid #21262d}
+th:first-child,td:first-child{text-align:left}
+tr.best td{color:#58a6ff;font-weight:600}
+pre{font-size:11px;color:#8b949e;white-space:pre-wrap;word-break:break-all;margin:6px 0 0}
+#busy{color:#8b949e;font-size:12px}
+</style></head><body>
+<h1>si — 进化的孩子</h1>
+<div class=sub>少样本情景记忆 · 脑式在线可塑性 · 进化搜索 | 「考它一下」= 固定评测器同种子三方对照,进化产物改不了考卷</div>
+<div class=grid>
+<div class=card><h2>进化进度(3 秒自动刷新)</h2>
+<div class=big>
+<div><span>代数</span><b id=gen>…</b></div>
+<div><span>最优 q</span><b id=q>…</b></div>
+<div><span>格子</span><b id=cells>…</b></div>
+<div><span>单代 秒</span><b id=tt>…</b></div>
+<div><span>循环</span><b id=alive class=ok>…</b></div>
+</div>
+<svg id=chart viewBox="0 0 600 150" preserveAspectRatio=none></svg>
+</div>
+<div class=card><h2>考它一下(确定性 · 换种子换题)</h2>
+种子 <input id=seedin type=number value=34 min=0 max=99999>
+<button id=go>开考</button>
+<span id=busy></span>
+<div id=testout></div>
+</div>
+<div class=card><h2>系统动态(git / L4 自改)</h2>
+<pre id=commits>…</pre>
+<div class=sub id=patchinfo></div>
+</div>
+<div class=card><h2>搜索算子参数</h2><pre id=params>…</pre></div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+function chart(series){
+  const s=(series||[]).slice(-300);
+  if(s.length<2){$('chart').innerHTML='';return}
+  const qs=s.map(p=>p.best_q), cs=s.map(p=>p.cells||0);
+  const W=600,H=150,pad=8;
+  const q0=Math.min(...qs),q1=Math.max(...qs),c0=Math.min(...cs),c1=Math.max(...cs);
+  const X=i=>pad+i*(W-2*pad)/(s.length-1);
+  const Yq=v=>H-pad-(q1===q0?0:(v-q0)/(q1-q0))*(H-2*pad);
+  const Yc=v=>H-pad-(c1===c0?0:(v-c0)/(c1-c0))*(H-2*pad);
+  const L=a=>a.map((v,i)=>X(i).toFixed(1)+','+v.toFixed(1)).join(' ');
+  const dots=s.map((p,i)=>'<circle cx="'+X(i).toFixed(1)+'" cy="'+Yq(qs[i]).toFixed(1)+'" r="1.5" fill="#f85149"/>').join('');
+  $('chart').innerHTML=
+    '<polyline points="'+L(cs.map(v=>Yc(v)))+'" fill="none" stroke="#30363d" stroke-width="2"/>'+
+    '<polyline points="'+L(qs.map(v=>Yq(v)))+'" fill="none" stroke="#f85149" stroke-width="2"/>'+
+    dots+
+    '<text x="8" y="'+(H-8)+'" fill="#8b949e" font-size="11">'+s[0].gen+'→'+s[s.length-1].gen+' 代 · 红=q('+q0.toFixed(3)+'~'+q1.toFixed(3)+') · 灰=格子数('+c0+'~'+c1+')</text>';
+}
+async function refresh(){
+  let r;
+  try{ r=await fetch('/api/state').then(x=>x.json()); }
+  catch(e){ $('alive').textContent='面板离线'; $('alive').className='bad'; return; }
+  $('gen').textContent=r.gen??'-';
+  $('q').textContent=(r.best_q!=null?r.best_q.toFixed(4):'-');
+  $('cells').textContent=r.cells??'-';
+  $('tt').textContent=r.t??'-';
+  $('alive').textContent=r.halt?'WATCHDOG HALT':(r.alive===false?'已停止':'运行中');
+  $('alive').className=(r.halt||r.alive===false)?'bad':'ok';
+  chart(r.series);
+  $('commits').textContent=(r.commits&&r.commits.length)?r.commits.join('\n'):'无';
+  $('patchinfo').textContent='L4 自动合并补丁 '+(r.n_patches??0)+' 个 · '+(r.halt?'⚠ 看门狗已挂起(HALT.md)':'循环正常');
+}
+refresh(); setInterval(refresh,3000);
+$('go').onclick=async()=>{
+  const btn=$('go'); if(btn.disabled)return;
+  btn.disabled=true;
+  $('busy').textContent='开考中(约 30 秒: 三个考生各跑固定评测器)…';
+  try{
+    const t=await fetch('/api/test?seed='+encodeURIComponent($('seedin').value||'34')).then(async x=>{
+      if(!x.ok){let m='HTTP '+x.status;try{m=(await x.json()).error||m}catch(_){}throw new Error(m)}
+      return x.json();});
+    const qs=t.rows.map(r=>r.q), order=qs.indexOf(Math.max(...qs));
+    let html='<table><tr><th>考生</th><th>eff 学得</th><th>gen 泛化</th><th>cost 能耗</th><th>q 综合</th></tr>';
+    t.rows.forEach((r,i)=>{
+      html+='<tr'+(i===order?' class=best':'')+'><td>'+r.name+'</td><td>'+r.eff.toFixed(3)+
+        '</td><td>'+r.gen.toFixed(3)+'</td><td>'+r.cost.toFixed(3)+'</td><td><b>'+r.q+'</b></td></tr>';
+    });
+    html+='</table>';
+    const d=t.rows[0].detail;
+    if(d) html+='<div class=sub>进化体: '+(d.reached?('第 '+d.hit+'/20 轮达标(滚动 5 轮≥80%)'):'未达 80% 滚动线(hit 记 '+d.hit+'/20 轮)')+' · 末三轮正确率 '+(d.last3??0).toFixed(2)+'</div>';
+    const who=t.rows[order].name;
+    html+='<div style="margin-top:8px;color:'+(who.indexOf('进化')===0?'#3fb950':'#d29922')+'">'+
+      (who.indexOf('进化')===0?'✅ 进化最优领跑 q='+t.rows[order].q+' — 它的智能还在长':'⚠️ '+who+' 反超 q='+t.rows[order].q+' — 进化体还在追')+'</div>'+
+      '<div class=sub>种子 '+t.seed+' · 用时 '+t.total_secs+'s · MLP 行为固定对照(不随种子变) · 评测器属冻结地基</div>';
+    $('testout').innerHTML=html; $('busy').textContent='';
+  }catch(e){ $('busy').textContent='测试失败: '+e.message; }
+  btn.disabled=false;
+};
+</script></body></html>"""
+
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _json(self, obj, code=200):
+        b = json.dumps(obj, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(b)
+
+    def do_GET(self):
+        p = self.path.split("?", 1)[0]
+        if p == "/":
+            b = PAGE.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(b)
+        elif p == "/api/state":
+            self._json(get_state())
+        elif p == "/api/test":
+            from urllib.parse import parse_qs
+            q = parse_qs(self.path.split("?", 1)[1])
+            try:
+                seed = int(q.get("seed", ["34"])[0])
+            except ValueError:
+                self._json({"error": "seed 需为整数"}, 400)
+                return
+            if not _test_lock.acquire(blocking=False):
+                self._json({"error": "上一个测试还在跑, 稍等再点"}, 409)
+                return
+            try:
+                self._json(run_test(seed))
+            except Exception as e:
+                self._json({"error": str(e)}, 500)
+            finally:
+                _test_lock.release()
+        else:
+            self.send_error(404)
+
+
+if __name__ == "__main__":
+    print("si 面板: http://localhost:%d (进化循环不受影响)" % PORT)
+    ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()

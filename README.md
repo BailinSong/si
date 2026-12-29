@@ -45,6 +45,7 @@ python3 -m venv .venv && .venv/bin/pip install numpy
 .venv/bin/python demo.py --quick         # regression + reference-vs-MLP scoreboard
 .venv/bin/python demo.py                # + one mini MAP-Elites generation
 .venv/bin/python run.py                 # the infinite evolution loop (watchdog + checkpoint)
+.venv/bin/python dash.py                # dashboard: live progress + intelligence test → http://localhost:8731
 ```
 
 `run.py` runs forever by design (no time cap, autonomous). It checkpoints every
