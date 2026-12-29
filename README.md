@@ -13,10 +13,14 @@ baselines judge every generation: **does it keep getting faster**, and **does it
 beat a same-size classical MLP** at sample efficiency and few-shot generalization.
 
 The headline result that makes the project alive: on its 5-item episodic-memory
-task the evolved spiking net reaches **last-3 accuracy 0.40 and 0.40 on novel
-items**, where the same-size MLP baseline generalizes to **0.00** — episodic
-memory + generalization is exactly where a spiking, in-experience learner should
-win, and that is the point.
+task the hand-tuned reference spiking net reaches **last-3 accuracy 0.40 and
+0.40 on novel items**, where the same-size MLP baseline generalizes to
+**0.00** — episodic memory + generalization is exactly where a spiking,
+in-experience learner should win, and that is the point.
+The live loop goes further: the evolved MAP-Elites best now scores **q ≈ 0.74**
+(quality = sample efficiency + few-shot generalization − 0.5·energy), beating
+both the hand-tuned reference (**0.505**) and the MLP baseline (**0.225**) —
+and that number keeps growing while `run.py` runs.
 
 ---
 
@@ -87,9 +91,11 @@ out (8)   ─cort_out   ─out_out (lateral inhibition → winner-take-all)
   Hebbian can *select* a winner).
 - **Learning (in-experience, no backprop)**: each synapse updates by a weighted
   sum over an **open registry of plasticity terms** (`core/terms.py`):
-  `hebb, anti_hebb, three_factor, elig_trace, stdp_interval, l1_budget, homeo`.
-  Five are classic; **`stdp_interval` and `l1_budget` are home-grown**. The
-  registry is *open*: the system may **append** new home-grown terms
+  `hebb, anti_hebb, three_factor, elig_trace, stdp_interval, l1_budget, homeo,
+  err_driven, l2_budget`. Five are classic; **`stdp_interval` and `l1_budget`
+  are home-grown**, and the last two were **added by the system itself** via the
+  L4 gate (auto-merged — see the `L4 auto-merge:` commits in the git log).
+  The registry is *open*: the system may **append** new home-grown terms
   (never mutate/delete existing ones — that would break old genomes), and a new
   term ships with a regression test. Genome plasticity weights follow the
   registry length, tail-padded with 0 for older individuals.
