@@ -17,7 +17,7 @@ task the hand-tuned reference spiking net reaches **last-3 accuracy 0.40 and
 0.40 on novel items**, where the same-size MLP baseline generalizes to
 **0.00** — episodic memory + generalization is exactly where a spiking,
 in-experience learner should win, and that is the point.
-The live loop goes further: the evolved MAP-Elites best now scores **q ≈ 0.74**
+The live loop goes further: the evolved MAP-Elites best now scores **q ≈ 1.06**
 (quality = sample efficiency + few-shot generalization − 0.5·energy), beating
 both the hand-tuned reference (**0.505**) and the MLP baseline (**0.225**) —
 and that number keeps growing while `run.py` runs.
